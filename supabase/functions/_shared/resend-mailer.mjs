@@ -13,6 +13,15 @@ export function resendConfig(env) {
 }
 
 export async function sendResendMessage(options, fetchImpl = fetch) {
+  // This repository is testing-only: never deliver notifications to customers.
+  const allowed = new Set(['professor@tcgplaytest.com', 'placeparks@gmail.com']);
+  if (!allowed.has(String(options.to || '').trim().toLowerCase())) {
+    throw Object.assign(new Error('Testing email recipient is not approved.'), { code: 'MAIL_RECIPIENT_BLOCKED', definitelyRejected: true, retrySafe: false });
+  }
+  const notice = 'TESTING SITE ONLY - This message does not confirm a production account, order, or wallet change.';
+  options = { ...options, subject: `[TEST] ${options.subject}`, senderName: 'TCGPlaytest Testing',
+    ...(typeof options.text === 'string' ? { text: `${notice}\n\n${options.text}` } : {}),
+    ...(typeof options.html === 'string' ? { html: `<p><strong>${notice}</strong></p>${options.html}` } : {}) };
   const { apiKey, senderEmail, to, subject, text, html, replyTo, headers, idempotencyKey, senderName = 'TCGPlaytest' } = options;
   if (!apiKey?.startsWith('re_') || /\s/.test(apiKey) || !emailAddress(senderEmail)
       || !emailAddress(to) || typeof subject !== 'string' || /[\r\n]/.test(subject)
