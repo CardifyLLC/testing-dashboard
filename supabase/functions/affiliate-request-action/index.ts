@@ -81,7 +81,7 @@ async function getGmailAccessToken(serviceAccountJson: string, oauthSubject: str
   });
   const result = await response.json().catch(() => ({}));
   if (!response.ok || !result.access_token) {
-    throw new Error(`Gmail OAuth token error: ${result.error_description || response.status}`);
+    throw new Error(`Gmail authorization failed (HTTP ${response.status}). Check the service-account key and delegated sender configuration.`);
   }
   return result.access_token as string;
 }
@@ -116,7 +116,7 @@ async function sendGmailMessage(options: {
   });
   const result = await response.json().catch(() => ({}));
   if (!response.ok || !result.id) {
-    throw new Error(`Gmail API returned ${response.status}: ${result.error?.message || "Email could not be sent."}`);
+    throw new Error(`Gmail API returned HTTP ${response.status}. Message delivery was not confirmed.`);
   }
   return result.id as string;
 }
@@ -232,7 +232,7 @@ Deno.serve(async (request) => {
       text: emailText,
     });
   } catch (error) {
-    const errorMessage = error instanceof Error ? error.message : "Email could not be sent.";
+    const errorMessage = "The notification email could not be sent. Check the Gmail service-account key and delegated sender configuration.";
     await fetch(
       `${supabaseUrl}/rest/v1/affiliate_applications?id=eq.${encodeURIComponent(requestId)}&status=eq.reviewing`,
       {

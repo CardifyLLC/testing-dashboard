@@ -78,7 +78,7 @@ async function getGmailAccessToken(serviceAccountJson: string, oauthSubject: str
   });
   const result = await response.json().catch(() => ({}));
   if (!response.ok || !result.access_token) {
-    throw new Error(`Gmail OAuth token error: ${result.error_description || response.status}`);
+    throw new Error(`Gmail authorization failed (HTTP ${response.status}). Check the service-account key and delegated sender configuration.`);
   }
   return result.access_token as string;
 }
@@ -113,7 +113,7 @@ async function sendGmailMessage(options: {
   });
   const result = await response.json().catch(() => ({}));
   if (!response.ok || !result.id) {
-    throw new Error(`Gmail API returned ${response.status}: ${result.error?.message || "Email could not be sent."}`);
+    throw new Error(`Gmail API returned HTTP ${response.status}. Message delivery was not confirmed.`);
   }
   return result.id as string;
 }
@@ -217,8 +217,8 @@ Deno.serve(async (request) => {
       });
       emailSent = true;
     } catch (error) {
-      const detail = error instanceof Error ? error.message : "Email could not be sent.";
-      emailWarning = `The prints were granted, but the notification email failed: ${detail}`;
+      // Never return provider or runtime errors: they can contain signed credentials.
+      emailWarning = "The prints were granted, but the notification email failed. Check the Gmail service-account key and delegated sender configuration. Do not repeat the grant.";
     }
   }
 
