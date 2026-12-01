@@ -32,7 +32,7 @@ export default async function handler(req,res){
     }
     if(params.get('kind')==='scheduled'){
       const result=await runScheduledReports({db,env:process.env});
-      return res.status(result.outcomes.some(run=>run.deliveries.some(o=>o.status!=='sent'))?503:200).json(result);
+      return res.status(result.outcomes.some(run=>run.deliveries.some(o=>!['sent','daily_limit'].includes(o.status)))?503:200).json(result);
     }
     if(params.get('kind')==='health'){
       const result=await monitorOperations({db,env:process.env});
@@ -42,6 +42,6 @@ export default async function handler(req,res){
     if(window.kind==='range')return res.status(400).json({error:'Scheduled reports must be daily or weekly'});
     const report={...await collectBusinessReport({db,env:process.env,...window}),kind:window.kind};
     const outcomes=await deliverReport({db,env:process.env,report});
-    return res.status(outcomes.every(o=>o.status==='sent')?200:503).json({outcomes});
+    return res.status(outcomes.every(o=>['sent','daily_limit'].includes(o.status))?200:503).json({outcomes});
   }catch{return res.status(503).json({error:'Reporting job incomplete. Inspect source configuration, exception queue and delivery state before retry.'});}
 }

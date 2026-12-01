@@ -9,7 +9,7 @@ export function deliveryBlockers(env){
   if(env.CUSTOMER_APP_URL!=='https://testing123-prof.vercel.app')reasons.push('CUSTOMER_APP_URL must be https://testing123-prof.vercel.app');
   try{feedbackToken('check',env.FEEDBACK_SIGNING_SECRET);}catch{reasons.push('FEEDBACK_SIGNING_SECRET must contain at least 32 characters');}
   if(!(env.MARKETING_UNSUBSCRIBE_SECRET||env.MARKETING_SYNC_SECRET))reasons.push('Missing unsubscribe signing secret');
-  try{const account=JSON.parse(env.GMAIL_SERVICE_ACCOUNT_JSON);if(!account.client_email||!account.private_key)throw new Error();}catch{reasons.push('Missing or invalid Gmail service account configuration');}
+  if(!env.RESEND_API_KEY?.startsWith('re_')||/\s/.test(env.RESEND_API_KEY))reasons.push('Missing or invalid Resend API key');
   return reasons;
 }
 export async function sendTargetedFeedback({db,env,campaignId,orderId,expectedEmail,prepareMailer=()=>createEnvelopeMailer({env:name=>env[name]}).prepare()}){

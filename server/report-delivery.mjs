@@ -19,7 +19,7 @@ export async function deliverOnce({db,key,recipient,report,subject,text,sendEmai
   if(attempts>=3)return{status:'retry_limit',id:existing.data.id};
   if(existing.data.next_attempt_at&&Date.parse(existing.data.next_attempt_at)>now.getTime())return{status:'retry_deferred',id:existing.data.id};
   const claimed=await db.from('report_deliveries').update({status:'sending',send_attempts:attempts+1,updated_at:now.toISOString()}).eq('id',existing.data.id).eq('status',existing.data.status).eq('send_attempts',attempts).select().maybeSingle();
-  if(claimed.error)throw new Error('Delivery claim failed');
+  if(claimed.error){if(String(claimed.error.message).includes('REPORT_DAILY_EMAIL_LIMIT'))return{status:'daily_limit',id:existing.data.id};throw new Error('Delivery claim failed');}
   if(!claimed.data)return{status:'claimed_elsewhere'};
   let status='sent',reference=null;
   try{reference=await sendEmail({to:recipient,...(messageForReport?messageForReport(existing.data.report):{subject,text})},'report-'+claimed.data.id);}catch(error){status=error.definitelyRejected===true?'failed':'uncertain';}

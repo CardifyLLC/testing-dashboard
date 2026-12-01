@@ -1,29 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {buildEnvelopeMessage} from '../supabase/functions/_shared/envelope-mailer.mjs';
+import {createEnvelopeMailer} from '../supabase/functions/_shared/envelope-mailer.mjs';
+import {sendResendMessage} from '../supabase/functions/_shared/resend-mailer.mjs';
 const email={to:'reader@example.invalid',subject:'Report — £12.34',text:'Cash after refunds: £12.34\nDetails follow.'};
-test('plain-text callers retain the existing format, including empty bodies',()=>{
-  const raw=buildEnvelopeMessage(email,'order-1','sender@example.invalid');
-  assert.match(raw,/Content-Type: text\/plain; charset=utf-8/);
-  assert.doesNotMatch(raw,/multipart|text\/html/);
-  assert.equal(Buffer.from(raw.split('\r\n\r\n')[1].replaceAll('\r\n',''),'base64').toString(),email.text);
-  assert.doesNotThrow(()=>buildEnvelopeMessage({...email,text:''},'empty','sender@example.invalid'));
+const config={apiKey:'re_fixture',senderEmail:'sender@example.invalid'};
+test('Resend keeps full UTF-8 text and HTML and uses the durable delivery ID',async()=>{
+ let calls=0;const mailer=await createEnvelopeMailer({env:n=>({RESEND_API_KEY:config.apiKey,RESEND_FROM_EMAIL:config.senderEmail})[n],fetchImpl:async(url,options)=>{
+  calls++;assert.equal(url,'https://api.resend.com/emails');assert.equal(options.headers['Idempotency-Key'],'tcgp-envelope-report-1');
+  const body=JSON.parse(options.body);assert.equal(body.text,email.text);assert.equal(body.html,'<h1>£12.34</h1>');assert.deepEqual(body.to,[email.to]);assert.equal(body.reply_to,'support@tcgplaytest.com');return Response.json({id:'receipt'});
+ }}).prepare();assert.equal(await mailer.send({...email,html:'<h1>£12.34</h1>'},'report-1'),'receipt');assert.equal(calls,1);
 });
-test('HTML reports include both complete UTF-8 MIME alternatives with legal line lengths',()=>{
-  const html='<html><body><h1>Cash — £12.34</h1><p>'+'Details '.repeat(100)+'</p></body></html>';
-  const raw=buildEnvelopeMessage({...email,html},'report-1','sender@example.invalid');
-  const boundary=raw.match(/boundary="([^"]+)"/)[1];
-  const parts=raw.split('--'+boundary).slice(1,-1);
-  assert.equal(parts.length,2);
-  for(const [index,part] of parts.entries()){
-    const content=part.split('\r\n\r\n')[1].trim(),lines=content.split('\r\n');
-    assert.ok(lines.every(line=>line.length<=76));
-    assert.equal(Buffer.from(lines.join(''),'base64').toString('utf8'),index?html:email.text);
-  }
-  assert.match(parts[0],/text\/plain/);assert.match(parts[1],/text\/html/);
-  assert.ok(raw.endsWith('--'+boundary+'--\r\n'));
+test('invalid configuration and injected headers fail before network',async()=>{
+ await assert.rejects(()=>createEnvelopeMailer({env:()=>undefined,fetchImpl:()=>assert.fail()}).prepare(),/MAIL_CONFIG/);
+ await assert.rejects(()=>sendResendMessage({...config,...email,subject:'Report\r\nBcc: x@example.invalid'},()=>assert.fail()),/Invalid email/);
 });
-test('mail headers cannot inject recipients or extra headers',()=>{
-  assert.throws(()=>buildEnvelopeMessage({...email,subject:'Report\r\nBcc: attacker@example.invalid'},'test','sender@example.invalid'));
-  assert.throws(()=>buildEnvelopeMessage(email,'test\r\nBcc: attacker@example.invalid','sender@example.invalid'));
+test('rejections and uncertain sends remain distinct without provider data leakage or retries',async()=>{
+ for(const status of [400,401,403,409,422,429,500]){let calls=0;await assert.rejects(()=>sendResendMessage({...config,...email},async()=>{calls++;return Response.json({error:'private-secret'}, {status});}),e=>{assert.equal(e.definitelyRejected,[400,401,403,422,429].includes(status));assert.ok(!e.message.includes('private-secret'));return true;});assert.equal(calls,1);}
+ for(const fn of [async()=>{throw Error('secret');},async()=>Response.json({})])await assert.rejects(()=>sendResendMessage({...config,...email},fn),e=>e.definitelyRejected===false&&e.retrySafe===false);
 });

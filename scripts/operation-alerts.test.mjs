@@ -14,7 +14,7 @@ test('monitor queues PDF, shipping, stale worker and unavailable-source exceptio
  assert.ok(first.outcomes.every(o=>o.status==='queued_delivery_disabled'));
 });
 
-test('routine issues stay in the action list; only new critical issues are emailed',async()=>{
+test('routine and critical issues remain in the daily digest without extra emails',async()=>{
  const now=new Date('2026-11-14T00:00:00Z');
  const db=memoryDb({
   reporting_order_facts:[{id:'aged-order',status:'paid',created_at:'2026-11-01'}],
@@ -38,9 +38,7 @@ test('routine issues stay in the action list; only new critical issues are email
  };
  const args={db,now,env:{SUPABASE_URL:'https://jsxkyzdijoawzaiwfkfc.supabase.co',REPORT_TEST_RECIPIENTS:'owner@example.invalid',OPERATION_ALERTS_ENABLED:'true',OPERATIONS_OWNER:'Assigned owner',DASHBOARD_APP_URL:'https://dashboard.invalid',CUSTOMER_APP_URL:'https://storefront.invalid'},fetchImpl:async()=>Response.json({ok:true}),prepareMailer:async()=>({send:async email=>{messages.push(email);return 'fixture-receipt';}})};
  const first=await monitorOperations(args);await monitorOperations(args);
- assert.equal(first.findings,4);assert.equal(incidents.size,4);assert.equal(messages.length,1);
- assert.equal(messages[0].to,'owner@example.invalid');assert.match(messages[0].text,/Assigned owner/);
- assert.match(messages[0].text,/Print files need attention/);assert.doesNotMatch(messages[0].text,/Orders waiting too long|Shipping emails need review|Report emails need review/);
+ assert.equal(first.findings,4);assert.equal(incidents.size,4);assert.equal(messages.length,0);assert.ok(first.outcomes.every(o=>o.status==='queued_daily_digest'));
  assert.ok(incidents.has('aged:aged-order'));assert.ok(incidents.has('pdf:pdf-order'));assert.ok(incidents.has('shipping:shipment'));assert.ok(incidents.has('delivery:failed-report'));
 });
 
@@ -52,7 +50,7 @@ test('paused reporting does not create stale report or feedback scheduler alerts
  assert.deepEqual(keys,[]);assert.deepEqual(result.outcomes,[]);
 });
 
-test('reaching the email limit reserves one aggregate webhook without sending email',async()=>{
+test('monitoring never sends extra email or claims an overflow message',async()=>{
  const now=new Date(),db=memoryDb({order_pdf_generations:[{order_id:'pdf',status:'failed'}],operation_health:[{id:'pdf-worker',status:'ok',checked_at:now.toISOString(),max_age_minutes:150}]});
  let webhooks=0;
  db.rpc=async(name,args)=>{
@@ -61,5 +59,5 @@ test('reaching the email limit reserves one aggregate webhook without sending em
   assert.equal(name,'claim_operation_alert_webhook');webhooks++;return{data:{status:'claimed',id:'webhook-id',count:args.p_items.length}};
  };
  const result=await monitorOperations({db,env:{SUPABASE_URL:'https://jsxkyzdijoawzaiwfkfc.supabase.co',REPORT_TEST_RECIPIENTS:'one@example.invalid,two@example.invalid',OPERATION_ALERTS_ENABLED:'true',DASHBOARD_APP_URL:'https://dashboard.invalid',CUSTOMER_APP_URL:'https://storefront.invalid'},now,fetchImpl:async()=>Response.json({ok:true}),prepareMailer:()=>assert.fail('limit must prevent mail preparation')});
- assert.equal(webhooks,1);assert.deepEqual(result.webhook,{id:'webhook-id',count:1});assert.ok(result.outcomes.every(o=>o.status==='daily_limit'));
+ assert.equal(webhooks,0);assert.equal(result.webhook,undefined);assert.ok(result.outcomes.every(o=>o.status==='queued_daily_digest'));
 });

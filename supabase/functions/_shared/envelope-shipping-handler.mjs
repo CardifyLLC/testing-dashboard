@@ -5,9 +5,9 @@ const json = (status, body) => new Response(JSON.stringify(body), { status, head
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const summary = (status, shippedAt) => ({
   status, shippedAt,
-  message: status === 'accepted' ? 'Shipped. The customer profile was updated and Gmail accepted the email.'
-    : status === 'failed' ? 'Shipped and added to the customer profile, but Gmail rejected the email. You can retry the email.'
-    : 'Shipped and added to the customer profile. Email delivery is unconfirmed; check Gmail before any resend.',
+  message: status === 'accepted' ? 'Shipped. The customer profile was updated and Resend accepted the email.'
+    : status === 'failed' ? 'Shipped and added to the customer profile, but Resend rejected the email. You can retry the email.'
+    : 'Shipped and added to the customer profile. Email delivery is unconfirmed; check Resend before any resend.',
 });
 
 export function createEnvelopeShippingHandler({ requireAdmin, repository, mailer }) {
@@ -59,8 +59,8 @@ export function createEnvelopeShippingHandler({ requireAdmin, repository, mailer
         ORDER_NOT_FOUND: 'The order no longer exists.',
         ORDER_NOT_ELIGIBLE: 'This order is no longer eligible. Only paid card orders with 1–44 cards qualify.',
         ORDER_CHANGED: 'The order changed. Refresh it before marking it shipped.',
-        MAIL_CONFIG: 'Shipping email is not configured. Check the Gmail secrets in Supabase.',
-        MAIL_AUTH: 'Gmail authorization failed. Check the delegated sender configuration.',
+        MAIL_CONFIG: 'Shipping email is not configured. Check the Resend secrets in Supabase.',
+        MAIL_AUTH: 'Resend authorization failed. Check the API key and verified sender configuration.',
       };
       return json(messages[error.message] ? 409 : 503, { error: messages[error.message] || 'Shipping could not be confirmed. Refresh the order before trying again.' });
     }

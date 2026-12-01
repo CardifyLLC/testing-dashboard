@@ -1,3 +1,4 @@
+import { sendResendMessage as sendNotificationMessage } from '../_shared/resend-mailer.mjs';
 import { adminAuthError, requireAdmin } from '../_shared/requireAdmin.ts';
 
 const corsHeaders = {
@@ -27,96 +28,11 @@ const hasServiceRole = (authorization: string | null, serviceRoleKey: string) =>
   }
 };
 
-const base64Url = (bytes: Uint8Array) => {
-  let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-};
 
-async function getGmailAccessToken(serviceAccountJson: string, oauthSubject: string) {
-  let serviceAccount: Record<string, unknown>;
-  try {
-    serviceAccount = JSON.parse(serviceAccountJson);
-  } catch {
-    throw new Error("GMAIL_SERVICE_ACCOUNT_JSON is not valid JSON.");
-  }
-  if (!serviceAccount.client_email || !serviceAccount.private_key) {
-    throw new Error("GMAIL_SERVICE_ACCOUNT_JSON is missing client_email or private_key.");
-  }
 
-  const encoder = new TextEncoder();
-  const now = Math.floor(Date.now() / 1000);
-  const header = base64Url(encoder.encode(JSON.stringify({ alg: "RS256", typ: "JWT" })));
-  const claims = base64Url(encoder.encode(JSON.stringify({
-    iss: serviceAccount.client_email,
-    sub: oauthSubject,
-    scope: "https://www.googleapis.com/auth/gmail.send",
-    aud: "https://oauth2.googleapis.com/token",
-    iat: now,
-    exp: now + 3600,
-  })));
-  const signingInput = `${header}.${claims}`;
-  const pem = String(serviceAccount.private_key)
-    .replace(/-----BEGIN PRIVATE KEY-----/, "")
-    .replace(/-----END PRIVATE KEY-----/, "")
-    .replace(/\s/g, "");
-  const key = await crypto.subtle.importKey(
-    "pkcs8",
-    Uint8Array.from(atob(pem), (character) => character.charCodeAt(0)),
-    { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
-    false,
-    ["sign"],
-  );
-  const signature = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", key, encoder.encode(signingInput));
-  const response = await fetch("https://oauth2.googleapis.com/token", {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({
-      grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
-      assertion: `${signingInput}.${base64Url(new Uint8Array(signature))}`,
-    }),
-  });
-  const result = await response.json().catch(() => ({}));
-  if (!response.ok || !result.access_token) {
-    throw new Error(`Gmail authorization failed (HTTP ${response.status}). Check the service-account key and delegated sender configuration.`);
-  }
-  return result.access_token as string;
-}
 
-async function sendGmailMessage(options: {
-  accessToken: string;
-  senderEmail: string;
-  to: string;
-  subject: string;
-  text: string;
-}) {
-  const encoder = new TextEncoder();
-  let subjectBinary = "";
-  for (const byte of encoder.encode(options.subject)) subjectBinary += String.fromCharCode(byte);
-  const rawMessage = [
-    `From: "TCGPlaytest" <${options.senderEmail}>`,
-    `To: ${options.to}`,
-    `Subject: =?UTF-8?B?${btoa(subjectBinary)}?=`,
-    "MIME-Version: 1.0",
-    'Content-Type: text/plain; charset="UTF-8"',
-    "Content-Transfer-Encoding: 8bit",
-    "",
-    options.text,
-  ].join("\r\n");
-  const response = await fetch("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${options.accessToken}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({ raw: base64Url(encoder.encode(rawMessage)) }),
-  });
-  const result = await response.json().catch(() => ({}));
-  if (!response.ok || !result.id) {
-    throw new Error(`Gmail API returned HTTP ${response.status}. Message delivery was not confirmed.`);
-  }
-  return result.id as string;
-}
+
+
 
 Deno.serve(async (request) => {
   try {
@@ -129,9 +45,9 @@ Deno.serve(async (request) => {
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL");
   const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-  const serviceAccountJson = Deno.env.get("GMAIL_SERVICE_ACCOUNT_JSON");
-  const senderEmail = Deno.env.get("GMAIL_SENDER_EMAIL") ?? "professor@tcgplaytest.com";
-  const oauthSubject = Deno.env.get("GMAIL_OAUTH_SUBJECT") ?? senderEmail;
+  const resendApiKey = Deno.env.get("RESEND_API_KEY");
+  const senderEmail = Deno.env.get("RESEND_FROM_EMAIL") ?? "professor@tcgplaytest.com";
+
   if (!supabaseUrl || !serviceRoleKey) return json(500, { error: "Print grants are not configured." });
   if (!hasServiceRole(request.headers.get("Authorization"), serviceRoleKey)) {
     return json(401, { error: "Unauthorized." });
@@ -193,14 +109,14 @@ Deno.serve(async (request) => {
 
   if (!profile.email) {
     emailWarning = "The prints were granted, but this profile has no email address.";
-  } else if (!serviceAccountJson) {
-    emailWarning = "The prints were granted, but the Gmail service is not configured.";
+  } else if (!resendApiKey) {
+    emailWarning = "The prints were granted, but the Resend service is not configured.";
   } else {
     try {
       const firstName = String(profile.full_name || "there").trim().split(/\s+/)[0];
-      const accessToken = await getGmailAccessToken(serviceAccountJson, oauthSubject);
-      emailMessageId = await sendGmailMessage({
-        accessToken,
+      const apiKey = resendApiKey;
+      emailMessageId = await sendNotificationMessage({
+        apiKey,
         senderEmail,
         to: profile.email,
         subject: "PRINTS added to your TCGPlaytest wallet",
@@ -218,7 +134,7 @@ Deno.serve(async (request) => {
       emailSent = true;
     } catch (error) {
       // Never return provider or runtime errors: they can contain signed credentials.
-      emailWarning = "The prints were granted, but the notification email failed. Check the Gmail service-account key and delegated sender configuration. Do not repeat the grant.";
+      emailWarning = "The prints were granted, but the notification email failed. Check the Resend API key and verified sender configuration. Do not repeat the grant.";
     }
   }
 

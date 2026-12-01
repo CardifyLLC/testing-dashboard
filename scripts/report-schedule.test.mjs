@@ -1,13 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {scheduledWindows,runScheduledReports} from '../server/report-schedule.mjs';
-test('UTC daily and Monday weekly windows, explicit start date and delayed-run recovery',()=>{
+test('one UTC daily window, without weekly or backlog emails',()=>{
  assert.throws(()=>scheduledWindows(new Date(),''));
  assert.deepEqual(scheduledWindows(new Date('2026-11-16T03:19:59Z'),'2026-11-16'),[]);
  assert.deepEqual(scheduledWindows(new Date('2026-11-16T03:20:00Z'),'2026-11-16').map(w=>w.kind),['daily']);
  const due=scheduledWindows(new Date('2026-11-16T03:35:00Z'),'2026-11-16');
- assert.deepEqual(due.map(w=>w.kind),['daily','weekly']);assert.equal(due[1].start,'2026-11-09T00:00:00.000Z');
- assert.equal(scheduledWindows(new Date('2026-11-18T12:00:00Z'),'2026-11-16').length,4);
+ assert.deepEqual(due.map(w=>w.kind),['daily']);assert.equal(due[0].start,'2026-11-15T00:00:00.000Z');
+ assert.equal(scheduledWindows(new Date('2026-11-18T12:00:00Z'),'2026-11-16').length,1);
 });
 test('completed and uncertain reports are not regenerated; failed delivery reuses the stored report',async()=>{
  const stored={kind:'daily',financials:{period:{start:'2026-11-15T00:00:00.000Z',end:'2026-11-16T00:00:00.000Z'}}};

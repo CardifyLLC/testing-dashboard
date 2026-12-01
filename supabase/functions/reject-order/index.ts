@@ -1,5 +1,6 @@
+import { sendResendMessage } from '../_shared/resend-mailer.mjs';
 // Email via Gmail API (service account + domain-wide delegation)
-// Replaces nodemailer/SMTP — set GMAIL_SERVICE_ACCOUNT_JSON and GMAIL_SENDER_EMAIL in Supabase secrets
+// Replaces nodemailer/SMTP — set RESEND_API_KEY and RESEND_FROM_EMAIL in Supabase secrets
 
 import { adminAuthError, requireAdmin } from '../_shared/requireAdmin.ts';
 import { runRefund, refundRepository } from '../_shared/refund-operation.mjs';
@@ -64,111 +65,13 @@ const parseMaybeJson = (value: unknown): JsonRecord => {
 
 // ── Gmail API via service account ─────────────────────────────────────────────
 
-async function createJWT(clientEmail: string, privateKeyPem: string, subject: string): Promise<string> {
-  const headerB64 = btoa(JSON.stringify({ alg: "RS256", typ: "JWT" }))
-    .replace(/\+/g, "-").replace(/\//g, "_").replace(/=/g, "");
 
-  const now = Math.floor(Date.now() / 1000);
-  const payloadB64 = btoa(JSON.stringify({
-    iss: clientEmail,
-    sub: subject,
-    scope: "https://www.googleapis.com/auth/gmail.send",
-    aud: "https://oauth2.googleapis.com/token",
-    iat: now,
-    exp: now + 3600,
-  })).replace(/\+/g, "-").replace(/\//g, "_").replace(/=/g, "");
 
-  const signingInput = `${headerB64}.${payloadB64}`;
 
-  const pemContents = privateKeyPem
-    .replace(/-----BEGIN PRIVATE KEY-----/, "")
-    .replace(/-----END PRIVATE KEY-----/, "")
-    .replace(/\s/g, "");
 
-  const keyData = Uint8Array.from(atob(pemContents), (c) => c.charCodeAt(0));
-  const cryptoKey = await crypto.subtle.importKey(
-    "pkcs8",
-    keyData,
-    { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
-    false,
-    ["sign"],
-  );
-
-  const signature = await crypto.subtle.sign(
-    "RSASSA-PKCS1-v1_5",
-    cryptoKey,
-    new TextEncoder().encode(signingInput),
-  );
-
-  const sigB64 = btoa(String.fromCharCode(...new Uint8Array(signature)))
-    .replace(/\+/g, "-").replace(/\//g, "_").replace(/=/g, "");
-
-  return `${signingInput}.${sigB64}`;
-}
-
-async function getAccessToken(clientEmail: string, privateKey: string, subject: string): Promise<string> {
-  const jwt = await createJWT(clientEmail, privateKey, subject);
-
-  const res = await fetch("https://oauth2.googleapis.com/token", {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({
-      grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
-      assertion: jwt,
-    }),
-  });
-
-  const data = await res.json();
-  if (!res.ok) throw new Error(`OAuth token error: ${JSON.stringify(data)}`);
-  return data.access_token as string;
-}
-
-const sendRejectionEmail = async ({
-  serviceAccountJson,
-  senderEmail,
-  oauthSubject,
-  toEmail,
-  subject,
-  text,
-}: {
-  serviceAccountJson: string;
-  senderEmail: string;
-  oauthSubject: string;
-  toEmail: string;
-  subject: string;
-  text: string;
-}) => {
-  const sa = JSON.parse(serviceAccountJson);
-  const accessToken = await getAccessToken(sa.client_email, sa.private_key, oauthSubject);
-
-  const emailRaw = [
-    `From: "Tyler" <${senderEmail}>`,
-    `To: ${toEmail}`,
-    `Subject: ${subject}`,
-    `Content-Type: text/plain; charset=utf-8`,
-    ``,
-    text,
-  ].join("\r\n");
-
-  const raw = btoa(String.fromCharCode(...new TextEncoder().encode(emailRaw)))
-    .replace(/\+/g, "-").replace(/\//g, "_").replace(/=/g, "");
-
-  const res = await fetch(
-    "https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ raw }),
-    },
-  );
-
-  const result = await res.json();
-  if (!res.ok) throw Object.assign(new Error('Gmail rejected notification'), { retrySafe: res.status >= 400 && res.status < 500 });
-  return { messageId: result.id as string };
-};
+const sendRejectionEmail = async ({ resendApiKey, senderEmail, toEmail, subject, text }: {
+  resendApiKey: string; senderEmail: string; toEmail: string; subject: string; text: string;
+}) => ({ messageId: await sendResendMessage({ apiKey: resendApiKey, senderEmail, senderName: 'Tyler', to: toEmail, subject, text }) });
 
 // ── Stripe helpers ────────────────────────────────────────────────────────────
 
@@ -250,9 +153,9 @@ Deno.serve(async (request) => {
   const supabaseUrl = Deno.env.get("SUPABASE_URL");
   const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
   const stripeSecretKey = Deno.env.get("STRIPE_SECRET_KEY");
-  const serviceAccountJson = Deno.env.get("GMAIL_SERVICE_ACCOUNT_JSON");
-  const senderEmail = Deno.env.get("GMAIL_SENDER_EMAIL") ?? "professor@tcgplaytest.com";
-  const oauthSubject = Deno.env.get("GMAIL_OAUTH_SUBJECT") ?? "shuffle@cardify.club";
+  const resendApiKey = Deno.env.get("RESEND_API_KEY");
+  const senderEmail = Deno.env.get("RESEND_FROM_EMAIL") ?? "professor@tcgplaytest.com";
+
 
   if (!supabaseUrl || !serviceRoleKey) return json(500, { error: "Missing Supabase server configuration." });
   if (!stripeSecretKey) return json(500, { error: "Missing STRIPE_SECRET_KEY." });
@@ -322,8 +225,8 @@ Deno.serve(async (request) => {
           updatedOrder = Array.isArray(rows) ? rows[0] : null;
         },
         notify: async () => {
-          if (!serviceAccountJson || !order.customer_email) return { skipped: true };
-          return sendRejectionEmail({ serviceAccountJson, senderEmail, oauthSubject, toEmail: order.customer_email,
+          if (!resendApiKey || !order.customer_email) return { skipped: true };
+          return sendRejectionEmail({ resendApiKey, senderEmail, toEmail: order.customer_email,
             subject: amount === null ? template.subject : 'Partial refund recorded for your order',
             text: amount === null ? template.text(customerFirstName) : `Hello${customerFirstName ? ' ' + customerFirstName : ''},\n\nA partial refund has been recorded for your order. Please check your payment provider for the confirmed amount and processing status.\n\nThe TCGPlaytest Team` });
         },
@@ -363,17 +266,16 @@ Deno.serve(async (request) => {
     let emailStatus = "skipped";
     let emailResult: JsonRecord = { status: "skipped" };
 
-    if (serviceAccountJson && typeof order.customer_email === "string" && order.customer_email.trim()) {
+    if (resendApiKey && typeof order.customer_email === "string" && order.customer_email.trim()) {
       const emailResponse = await sendRejectionEmail({
-        serviceAccountJson,
+        resendApiKey,
         senderEmail,
-        oauthSubject,
         toEmail: order.customer_email.trim(),
         subject: template.subject,
         text: template.text(customerFirstName),
       });
       emailStatus = "sent";
-      emailResult = { status: "sent", provider: "gmail-api", messageId: emailResponse?.messageId ?? null };
+      emailResult = { status: "sent", provider: "resend", messageId: emailResponse?.messageId ?? null };
     }
 
     const nextMetadata = {
