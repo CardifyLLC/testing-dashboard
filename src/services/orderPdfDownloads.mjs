@@ -1,3 +1,4 @@
+import { orderPdfFileName } from './pdfExportNames.mjs';
 export const ORDER_PDFS_DOWNLOADED_EVENT = 'order-pdfs-downloaded';
 
 export function getOrderPdfPaths(generation) {
@@ -22,6 +23,7 @@ export async function downloadOrderPdfs(generations, {
     const total = plans.reduce((sum, plan) => sum + plan.paths.length, 0);
     let completed = 0;
     const records = [];
+    const savedNames = new Set();
     for (const { generation, paths } of plans) {
         const urls = await createUrls(paths);
         if (urls.length !== paths.length || urls.some(url => !url)) throw new Error('Could not create all PDF download links.');
@@ -30,12 +32,14 @@ export async function downloadOrderPdfs(generations, {
             if (!response.ok) throw new Error(`Could not download PDF for order #${generation.order_id.slice(0, 8)} (HTTP ${response.status}).`);
             const blob = await response.blob();
             if ((await blob.slice(0, 5).text()) !== '%PDF-') throw new Error('The downloaded file is not a valid PDF. Please retry.');
-            // New worker files identify their stock; retain legacy part names for
-            // already-generated orders so old downloads continue to work.
-            const stockFile = paths[index].split('/').pop().match(/^(standard|foil)(-part-\d+-of-\d+)?\.pdf$/);
-            const suffix = stockFile ? `-${stockFile[1]}${stockFile[2] || ''}`
-                : urls.length > 1 ? `-part-${index + 1}-of-${urls.length}` : '';
-            await saveFile(blob, `order-${orderLabel(generation)}${suffix}.pdf`);
+            let filename = orderPdfFileName({ ...generation, order_id: orderLabel(generation) }, paths[index], index, urls.length);
+            const originalName = filename;
+            let collision = 1;
+            while (savedNames.has(filename.toLowerCase())) {
+                filename = originalName.replace(/\.pdf$/i, `_order-${generation.order_id.slice(0, 8)}-${collision++}.pdf`);
+            }
+            await saveFile(blob, filename);
+            savedNames.add(filename.toLowerCase());
             completed += 1;
             onProgress({ completed, total });
             await pause();

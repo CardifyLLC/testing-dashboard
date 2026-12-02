@@ -1,3 +1,4 @@
+import { orderPdfFileName } from '../src/services/pdfExportNames.mjs';
 import { createDashboardAuthorization, DashboardAccessError as HttpError } from './dashboard-access.mjs';
 
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
@@ -27,7 +28,8 @@ export function createTeamOrderDownloadsHandler({ createClient, env = process.en
       if (!UUID.test(id || '') || !['manifest','pdf'].includes(type)) throw new HttpError(400,'Invalid order or download type.');
       if (type === 'pdf' ? !/^\d{1,5}$/.test(params.get('index') || '') : params.has('index')) throw new HttpError(400,'Invalid PDF selection.');
       const db = access.db();
-      if (!fail(await db.from('orders').select('id').eq('id',id).maybeSingle())) throw new HttpError(404,'Order not found.');
+      const order = fail(await db.from('orders').select('id,customer_name,created_at').eq('id',id).maybeSingle());
+      if (!order) throw new HttpError(404,'Order not found.');
       const generation = fail(await db.from('order_pdf_generations').select('order_id,status,storage_path,storage_paths,total_parts').eq('order_id',id).maybeSingle());
       const paths = pdfPaths(generation,id);
       const recheck = async () => { await access.recheck(identity,'orders'); await access.recheck(identity,'order-downloads'); };
@@ -39,7 +41,7 @@ export function createTeamOrderDownloadsHandler({ createClient, env = process.en
         // Only generated PDFs stored for this exact order; never a caller-supplied path.
         const signed = fail(await db.storage.from('order-pdfs').createSignedUrl(paths[index],60,{download:true}));
         if (!signed?.signedUrl || !/^https:\/\//i.test(signed.signedUrl)) throw new HttpError(503,'Could not create a PDF download link.');
-        data = { url:signed.signedUrl, filename:'order-'+id+(paths.length>1 ? '-part-'+(index+1)+'-of-'+paths.length : '')+'.pdf' };
+        data = { url:signed.signedUrl, filename:orderPdfFileName(order, paths[index], index, paths.length) };
       }
       await recheck();
       return send(200,data);

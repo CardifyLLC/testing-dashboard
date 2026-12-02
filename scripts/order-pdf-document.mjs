@@ -1,3 +1,4 @@
+import { labelOrderPdfPages } from './pdf-order-labels.mjs';
 import { degrees, PDFDocument, rgb, StandardFonts } from 'pdf-lib';
 import sharp from 'sharp';
 import { isPartnerImage } from '../src/services/partnerArtwork.mjs';
@@ -145,6 +146,7 @@ export async function generateOrderPdf(order, part, fetchImage, onProgress = asy
   const pdf = await PDFDocument.create();
   const font = await pdf.embedFont(StandardFonts.Helvetica);
   const imageCache = new Map();
+  const labelObstacles = [];
   let processed = 0;
   const embed = async (card, side) => {
     const urls = card[side];
@@ -183,13 +185,11 @@ export async function generateOrderPdf(order, part, fetchImage, onProgress = asy
     const sheet = cards.slice(offset, offset + perSheet);
     const frontPage = pdf.addPage([pageWidth, pageHeight]);
     drawBar(frontPage, false);
-    frontPage.drawText(String(order.customer_name || 'Unknown Customer'), {
-      x: mmToPt(config.marginLeft),
-      y: pageHeight - mmToPt(Math.max(6, config.marginTop - 2)),
-      size: 12, font, color: rgb(0, 0, 0),
-    });
+    const frontObstacles = config.showRegMarks ? [{ x: config.regMarkX, y: config.regMarkY, width: config.regMarkWidth, height: config.regMarkHeight }] : [];
+    labelObstacles.push(frontObstacles);
     for (let index = 0; index < sheet.length; index += 1) {
       const { x, y } = position(index);
+      frontObstacles.push({ x: x / mmToPt(1), y: (pageHeight - y - cardHeight) / mmToPt(1), width: config.cardWidth, height: config.cardHeight });
       frontPage.drawImage(await embed(sheet[index], 'front'), { x, y, width: cardWidth, height: cardHeight });
       drawCutLine(frontPage, x, y);
       processed += 1;
@@ -198,10 +198,13 @@ export async function generateOrderPdf(order, part, fetchImage, onProgress = asy
     if (sheet.some(card => card.back.length)) {
       const backPage = pdf.addPage([pageWidth, pageHeight]);
       drawBar(backPage, true);
+      const backObstacles = config.showRegMarks ? [{ x: config.regMarkX, y: dimensions.height - config.regMarkY - config.regMarkHeight, width: config.regMarkWidth, height: config.regMarkHeight }] : [];
+      labelObstacles.push(backObstacles);
       for (let index = 0; index < sheet.length; index += 1) {
         const card = sheet[index];
         if (!card.back.length) continue;
         const { x, y } = position(index);
+        backObstacles.push({ x: x / mmToPt(1), y: y / mmToPt(1), width: config.cardWidth, height: config.cardHeight });
         // Short-edge duplex: reflect the front slot vertically and rotate its
         // own back 180 degrees, leaving empty back slots in place.
         backPage.drawImage(await embed(card, 'back'), {
@@ -212,5 +215,6 @@ export async function generateOrderPdf(order, part, fetchImage, onProgress = asy
     }
   }
   await onProgress(cards.length);
+  labelOrderPdfPages(pdf, font, order.customer_name, labelObstacles);
   return pdf.save();
 }

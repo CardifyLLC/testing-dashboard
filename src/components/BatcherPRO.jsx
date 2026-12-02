@@ -1,3 +1,5 @@
+import { labelJsPdfPages, pageCustomerName } from '../services/pdfExportLabels.mjs';
+import { batcherExportBaseName } from '../services/pdfExportNames.mjs';
 import { getPacificDate } from '../services/orderDates.mjs';
 import OrderImage from './OrderImage';
 import { dashboardAccessRequest } from '../services/dashboardAccess';
@@ -1253,6 +1255,8 @@ const CardBatcherPro = ({ showSidebar = true, onBackToDashboard, teamAccess = fa
         partnerOrderId: img.partnerOrderId,
         finish: img.finish,
         customerName: img.customerName,
+        orderId: img.orderId,
+        orderDate: img.orderDate,
         customBackData: isPartnerImage(img.customBack) ? img.customBack : img.customBack ? await urlToBase64(img.customBack) : undefined,
         customBackIsNull: img.customBack === null,
         spotMaskData: img.spotMask ? await urlToBase64(img.spotMask) : undefined
@@ -1300,6 +1304,8 @@ const CardBatcherPro = ({ showSidebar = true, onBackToDashboard, teamAccess = fa
           partnerOrderId: img.partnerOrderId,
           finish: img.finish,
           customerName: img.customerName,
+          orderId: img.orderId,
+          orderDate: img.orderDate,
           customBack: img.customBackIsNull ? null : (img.customBackData || undefined),
           spotMask: img.spotMaskData || undefined,
           file: null
@@ -1461,6 +1467,7 @@ const CardBatcherPro = ({ showSidebar = true, onBackToDashboard, teamAccess = fa
           compress: false
         });
 
+        const pageLabels = [];
         const frontImageCache = {};
         let processedGlobalBack = null;
         let processedGlobalBackRotated = null;
@@ -1485,15 +1492,9 @@ const CardBatcherPro = ({ showSidebar = true, onBackToDashboard, teamAccess = fa
           // --- Front Page ---
           const pageImages = (pages[p]?.entries || []).map(e => e.card);
 
-          if (config.showRegMarks) drawRegistrationBar(doc, false, config);
-
-          const customerName = pages[p]?.customerName;
-          if (customerName) {
-            doc.setTextColor(0, 0, 0);
-            doc.setFontSize(12);
-            const headerY = Math.max(6, mTop - 2);
-            doc.text(customerName, mLeft, headerY);
-          }
+          const frontObstacles = [];
+          if (config.showRegMarks) frontObstacles.push(drawRegistrationBar(doc, false, config));
+          pageLabels.push({ customerName: pageCustomerName(pages[p]), obstacles: frontObstacles });
 
           for (let i = 0; i < pageImages.length; i++) {
             const col = i % cols;
@@ -1501,6 +1502,7 @@ const CardBatcherPro = ({ showSidebar = true, onBackToDashboard, teamAccess = fa
 
             const { x, y } = gridPosition(col, row, cWidth, cHeight, mLeft + getSlotOffset(config, i).x, mTop + getSlotOffset(config, i).y, gHorz, gVert);
 
+            frontObstacles.push({ x, y, width: cWidth, height: cHeight });
             if (pageImages[i]) {
               try {
                 const cacheKey = `front::${pageImages[i].url}`;
@@ -1532,7 +1534,9 @@ const CardBatcherPro = ({ showSidebar = true, onBackToDashboard, teamAccess = fa
 
           if (hasAnyBacks) {
             doc.addPage([PAGE_WIDTH_MM, PAGE_HEIGHT_MM], config.orientation);
-            if (config.showRegMarks) drawRegistrationBar(doc, true, config);
+            const backObstacles = [];
+            if (config.showRegMarks) backObstacles.push(drawRegistrationBar(doc, true, config));
+            pageLabels.push({ customerName: pageCustomerName(pages[p]), obstacles: backObstacles });
 
             for (let i = 0; i < pageImages.length; i++) {
               const card = pageImages[i];
@@ -1554,6 +1558,7 @@ const CardBatcherPro = ({ showSidebar = true, onBackToDashboard, teamAccess = fa
                 useRotatedImage = false;
               }
 
+              backObstacles.push({ x, y, width: cWidth, height: cHeight });
               let sourceToUse = null;
               let aliasId = null;
 
@@ -1603,13 +1608,14 @@ const CardBatcherPro = ({ showSidebar = true, onBackToDashboard, teamAccess = fa
         setGenerationLabel(`Saving PDF file${partSuffix}`);
 
         await checkTeamAccess();
+        if (opts.printLabels !== false) labelJsPdfPages(doc, pageLabels);
         const arrayBuffer = doc.output('arraybuffer');
         if (opts.collect) { opts.collect.push(arrayBuffer); continue; }
         const blob = new Blob([arrayBuffer], { type: 'application/pdf' });
         const url = URL.createObjectURL(blob);
         const link = document.createElement('a');
         link.href = url;
-        link.download = `card-sheet-${LOCKED_TARGET_DPI}dpi${partSuffix}.pdf`;
+        link.download = `${batcherExportBaseName(pages.slice(chunkStart, chunkEnd))}_artwork-${LOCKED_TARGET_DPI}dpi${partSuffix}.pdf`;
         document.body.appendChild(link);
         link.click();
         document.body.removeChild(link);
@@ -1677,6 +1683,7 @@ const CardBatcherPro = ({ showSidebar = true, onBackToDashboard, teamAccess = fa
           compress: false
         });
 
+        const pageLabels = [];
         const spotImageCache = {};
 
         for (let p = chunkStart; p < chunkEnd; p++) {
@@ -1684,15 +1691,9 @@ const CardBatcherPro = ({ showSidebar = true, onBackToDashboard, teamAccess = fa
 
           const pageImages = (pages[p]?.entries || []).map(e => e.card);
 
-          if (config.showRegMarks && !opts.collect) drawRegistrationBar(doc, false, config);
-
-          const customerName = pages[p]?.customerName;
-          if (customerName && !opts.collect) {
-            doc.setTextColor(0, 0, 0);
-            doc.setFontSize(12);
-            const headerY = Math.max(6, mTop - 2);
-            doc.text(customerName, mLeft, headerY);
-          }
+          const frontObstacles = [];
+          if (config.showRegMarks && !opts.collect) frontObstacles.push(drawRegistrationBar(doc, false, config));
+          pageLabels.push({ customerName: pageCustomerName(pages[p]), obstacles: frontObstacles });
 
           for (let i = 0; i < pageImages.length; i++) {
             const col = i % cols;
@@ -1700,6 +1701,7 @@ const CardBatcherPro = ({ showSidebar = true, onBackToDashboard, teamAccess = fa
 
             const { x, y } = gridPosition(col, row, cWidth, cHeight, mLeft + getSlotOffset(config, i).x, mTop + getSlotOffset(config, i).y, gHorz, gVert);
 
+            frontObstacles.push({ x, y, width: cWidth, height: cHeight });
             if (pageImages[i] && pageImages[i].spotMask) {
               try {
                 const cacheKey = `mask::${pageImages[i].spotMask}`;
@@ -1718,13 +1720,16 @@ const CardBatcherPro = ({ showSidebar = true, onBackToDashboard, teamAccess = fa
           // Same rule as the art export, per sheet, so page counts always line up
           if (backImage || pageImages.some(img => img?.customBack)) {
             doc.addPage([PAGE_WIDTH_MM, PAGE_HEIGHT_MM], config.orientation);
+            const maskBackObstacles = [];
+            pageLabels.push({ customerName: pageCustomerName(pages[p]), obstacles: maskBackObstacles });
             // Opaque white underprint protects QR contrast on reflective stock.
             for (let i=0;i<pageImages.length;i++) {
               const card=pageImages[i];
-              if (!card?.isPromo || !card.spotMask) continue;
               const front=gridPosition(i%cols,Math.floor(i/cols),cWidth,cHeight,mLeft+getSlotOffset(config,i).x,mTop+getSlotOffset(config,i).y,gHorz,gVert);
               const x=config.flipBackPage ? front.x+Number(config.backShiftX||0) : PAGE_WIDTH_MM-front.x-cWidth+Number(config.backShiftX||0);
               const y=config.flipBackPage ? PAGE_HEIGHT_MM-front.y-cHeight+Number(config.backShiftY||0) : front.y+Number(config.backShiftY||0);
+              maskBackObstacles.push({ x, y, width: cWidth, height: cHeight });
+              if (!card?.isPromo || !card.spotMask) continue;
               const image=await processImageForPrintLocked(card.spotMask,cWidth,cHeight,false,0.92);
               doc.addImage(image,'JPEG',x,y,cWidth,cHeight,'promo-opaque-mask','FAST');
             }
@@ -1738,13 +1743,14 @@ const CardBatcherPro = ({ showSidebar = true, onBackToDashboard, teamAccess = fa
         setGenerationLabel(`Saving mask PDF file${partSuffix}`);
 
         await checkTeamAccess();
+        if (opts.printLabels !== false) labelJsPdfPages(doc, pageLabels);
         const arrayBuffer = doc.output('arraybuffer');
         if (opts.collect) { opts.collect.push(arrayBuffer); continue; }
         const blob = new Blob([arrayBuffer], { type: 'application/pdf' });
         const url = URL.createObjectURL(blob);
         const link = document.createElement('a');
         link.href = url;
-        link.download = `card-sheet-SPOT-MASK${partSuffix}.pdf`;
+        link.download = `${batcherExportBaseName(pages.slice(chunkStart, chunkEnd))}_SPOT-MASK${partSuffix}.pdf`;
         document.body.appendChild(link);
         link.click();
         document.body.removeChild(link);
@@ -1789,10 +1795,11 @@ const CardBatcherPro = ({ showSidebar = true, onBackToDashboard, teamAccess = fa
         const partSuffix = parts.length > 1 ? '-part' + (i + 1) : '';
         for (const group of parts[i]) {
           const folder = group.stock === 'foil' ? 'Foil' : 'Standard';
+          const exportName = batcherExportBaseName(group.pages) + '_' + group.stock + partSuffix;
           const artParts = [], maskParts = [];
           if (mode !== 'mask') await generatePDF(group.pages, { collect: artParts });
           if (mode === 'mask' || (mode === 'iridesse' && group.stock === 'foil')) {
-            await generateSpotMaskPDF(group.pages, { collect: maskParts });
+            await generateSpotMaskPDF(group.pages, { collect: maskParts, printLabels: mode === 'mask' });
           }
           if (mode === 'iridesse' && group.stock === 'foil') {
             if (artParts.length !== 1 || maskParts.length !== 1) throw new Error('Art or mask export is incomplete.');
@@ -1800,13 +1807,13 @@ const CardBatcherPro = ({ showSidebar = true, onBackToDashboard, teamAccess = fa
             const { combinedPdf, whiteMaskPdf, previewPdf } = await buildIridesseFiles(artParts[0], maskParts[0], {
               onProgress: (done, total) => setGenerationProgress(Math.round(done / Math.max(1, total) * 100)),
             });
-            zip.file(folder + '/Combined_card-sheet-1200dpi' + partSuffix + '_' + SPOT_NAME + '.pdf', combinedPdf);
-            zip.file(folder + '/card-sheet-SPOT-MASK' + partSuffix + '_' + SPOT_NAME + '.pdf', whiteMaskPdf);
-            zip.file(folder + '/PREVIEW-ONLY_card-sheet' + partSuffix + '_' + SPOT_NAME + '-overlay.pdf', previewPdf);
+            zip.file(folder + '/' + exportName + '_Combined-1200dpi_' + SPOT_NAME + '.pdf', combinedPdf);
+            zip.file(folder + '/' + exportName + '_SPOT-MASK_' + SPOT_NAME + '.pdf', whiteMaskPdf);
+            zip.file(folder + '/PREVIEW-ONLY_' + exportName + '_' + SPOT_NAME + '-overlay.pdf', previewPdf);
           } else {
             const files = mode === 'mask' ? maskParts : artParts;
             if (files.length !== 1) throw new Error('PDF export is incomplete.');
-            zip.file(folder + '/card-sheet-' + (mode === 'mask' ? 'SPOT-MASK' : '1200dpi') + partSuffix + '.pdf', files[0]);
+            zip.file(folder + '/' + exportName + '_' + (mode === 'mask' ? 'SPOT-MASK' : '1200dpi') + '.pdf', files[0]);
           }
         }
         setGenerationLabel('Packaging print sets');
@@ -1816,7 +1823,7 @@ const CardBatcherPro = ({ showSidebar = true, onBackToDashboard, teamAccess = fa
         const url = URL.createObjectURL(blob);
         const link = document.createElement('a');
         link.href = url;
-        link.download = 'Batcher-' + mode + '-1200dpi' + partSuffix + '.zip';
+        link.download = batcherExportBaseName(parts[i].flatMap(group => group.pages)) + '_' + mode + '-1200dpi' + partSuffix + '.zip';
         document.body.appendChild(link);
         link.click();
         document.body.removeChild(link);
@@ -1861,6 +1868,7 @@ const CardBatcherPro = ({ showSidebar = true, onBackToDashboard, teamAccess = fa
 
     if (!isNaN(x) && !isNaN(y) && !isNaN(w) && !isNaN(h) && w > 0 && h > 0) {
       doc.rect(x, y, w, h, 'F');
+      return { x, y, width: w, height: h };
     }
   };
 

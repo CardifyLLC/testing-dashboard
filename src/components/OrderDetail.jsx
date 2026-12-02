@@ -384,7 +384,7 @@ const OrderDetail = ({ order, onClose, onOrderUpdated }) => {
         if (isDownloadingOrderPdf || orderPdf?.status !== 'completed') return;
         setIsDownloadingOrderPdf(true);
         try {
-            const { records } = await downloadOrderPdfs([orderPdf], {
+            const { records } = await downloadOrderPdfs([{ ...orderPdf, customer_name: order.customer_name, order_created_at: order.created_at }], {
                 createUrls: createOrderPdfDownloadUrls,
                 saveFile: saveAs,
                 recordDownloaded: markOrderPdfsDownloaded,

@@ -204,10 +204,11 @@ export const fetchCompletedOrderPdfsByDate = async (date) => {
     const pageSize = 1000;
     let from = 0;
     const orderIds = [];
+    const ordersById = new Map();
     while (true) {
         const { data, error } = await ordersClient
             .from('orders')
-            .select('id')
+            .select('id, customer_name, created_at')
             .gte('created_at', start.toISOString())
             .lt('created_at', end.toISOString())
             .order('created_at', { ascending: true })
@@ -215,6 +216,7 @@ export const fetchCompletedOrderPdfsByDate = async (date) => {
         if (error) throw error;
         const page = data || [];
         orderIds.push(...page.map(order => order.id));
+        for (const order of page) ordersById.set(order.id, order);
         if (page.length < pageSize) break;
         from += pageSize;
     }
@@ -231,7 +233,10 @@ export const fetchCompletedOrderPdfsByDate = async (date) => {
             .eq('status', 'completed')
             .order('completed_at', { ascending: true });
         if (error) throw error;
-        results.push(...(data || []));
+        results.push(...(data || []).map(generation => ({
+            ...generation, customer_name: ordersById.get(generation.order_id)?.customer_name,
+            order_created_at: ordersById.get(generation.order_id)?.created_at,
+        })));
     }
     return results;
 };
